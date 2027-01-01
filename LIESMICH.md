@@ -22,6 +22,9 @@ Unter Mehr, Foto-Auswertung gibt es zwei Wege:
 ## Wecker
 Unter Mehr, Wecker die gestellten Wecker in den Handykalender übernehmen. Der Kalender erinnert auch, wenn die App geschlossen ist. Geänderte oder gelöschte Wecker im Kalender von Hand entfernen.
 
+## Widget
+Das Widget „Tagewerk Tagesstand“ läuft über die Claude-App für Android. Es kann die App nicht selbst auslesen. Unter Heute auf „An Widget senden“ tippen und im Teilen-Menü das Widget wählen.
+
 ## Aktualisieren
 Vorher ein Backup exportieren. Dann die geänderten Dateien im selben Repository ersetzen. Beim nächsten Öffnen mit Internet lädt die App die neue Version. Die Einträge bleiben erhalten, solange die Adresse gleich bleibt.
 
