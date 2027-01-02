@@ -85,6 +85,9 @@ dialog form{display:grid;gap:14px}.days{display:grid;grid-template-columns:repea
 .facts{row-gap:18px}.thumb{width:100%;max-height:220px;object-fit:cover;border-radius:8px;display:block}.nutgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .link{display:flex;width:100%;justify-content:space-between;align-items:center;gap:12px;min-height:58px;border:0;border-bottom:1px solid var(--line);background:none;text-align:start;padding:8px 0}.link b{display:block}.link small{color:var(--soft);font-size:14px}.link::after{content:"›";font-size:24px;color:var(--soft)}
 .back{border:0;background:none;color:#fff;min-height:44px;padding:0;font-weight:600}.spin{width:26px;height:26px;border:4px solid var(--line);border-top-color:var(--act);border-radius:50%;animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(1turn)}}
+.chk i.n{width:auto;min-width:38px;height:30px;padding:0 5px;font-style:normal;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}.chk[data-full=true] i.n{background:var(--wall);border-color:var(--wall);color:#fff}.chk:has(.n){width:52px}.minus{padding:6px 12px;flex:none}
+.sort li{display:flex;align-items:center;gap:8px;min-height:52px;border-bottom:1px solid var(--line);background:var(--bg);position:relative}.sort li span{flex:1}.sort.go li{transition:transform .15s}.sort li.drag{z-index:2;transition:none;box-shadow:0 6px 18px #0006;background:var(--field)}
+.grip{width:52px;height:52px;border:0;background:none;touch-action:none;cursor:grab;flex:none;display:grid;place-items:center}.grip svg{width:24px;height:24px;stroke:currentColor;stroke-width:2.5;stroke-linecap:round}.sort{user-select:none;-webkit-user-select:none}
 </style></head><body>
 <div id="demo" class="demo" hidden><div class="wrap"><span>Beispieldaten, nichts wird gespeichert</span><button data-a="demoOff">Beenden</button></div></div>
 <main id="app"></main>
@@ -185,7 +188,7 @@ const Xlsx = (() => {
 </script>
 <script>
 {
-const KEY = 'tagewerk', PREV = 'tagewerk-vorher', VERSION = 2;
+const KEY = 'tagewerk', PREV = 'tagewerk-vorher', VERSION = 3;
 const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const uid = () => 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const MOODS = ['mies', 'mau', 'okay', 'gut', 'super'], WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -216,11 +219,14 @@ const num = n => n.toLocaleString('de-DE', { maximumFractionDigits: 1, minimumFr
    sport:    [{id, datum, art, min}]                     buecher:  [{id, titel, autor, seiten, seite, status, beendet}]
    lesen:    [{id, datum, min, buch, seite}]             essen:    [{id, datum, zeit, name, hinweis, n: {kcal, e, ...}}]
    mantras:  [{id, text}]                                wecker:   [{id, punkt, zeit, tage, kal}]
+   seit Version 3: todos und routinen haben optional mal (so oft pro Tag, fehlt = 1), todos dazu anz (davon geschafft),
+   routinen dazu frueher [{bis, mal}]. In haken steht eine Routine so oft, wie sie an dem Tag erledigt wurde.
+   ordnung:  [Kürzel der Punkte in der Übersicht]
    soll:     { wasser, sport, lesen, kcal, e, ... }                                             */
 const seeds = () => [['minoxidil', 'Minoxidil auftragen'], ['journal', 'Journal schreiben']].map(([id, titel]) => ({ id, titel, tage: '0123456', ab: today(), bis: '', ziel: '' }));
 const SOLL = { wasser: 2000, sport: 30, lesen: 30, ...Object.fromEntries(NUT.filter(n => n[3]).map(n => [n[0], n[3]])) };
-const empty = () => ({ v: VERSION, tage: {}, todos: [], routinen: seeds(), haken: {}, ziele: [], etappen: [], supp: [], genommen: {}, sport: [], buecher: [], lesen: [], essen: [], mantras: [], wecker: [], soll: { ...SOLL }, backup: '', start: today() });
-const migrate = j => { const o = { ...empty(), ...j }; if ((j.v || 1) < 2) { o.routinen = [...o.routinen, ...seeds().filter(x => !o.routinen.some(y => y.id === x.id))]; o.v = VERSION; } return o; };
+const empty = () => ({ v: VERSION, tage: {}, todos: [], routinen: seeds(), haken: {}, ziele: [], etappen: [], supp: [], genommen: {}, sport: [], buecher: [], lesen: [], essen: [], mantras: [], wecker: [], ordnung: [], soll: { ...SOLL }, backup: '', start: today() });
+const migrate = j => { const o = { ...empty(), ...j }; if ((j.v || 1) < 2) { o.routinen = [...o.routinen, ...seeds().filter(x => !o.routinen.some(y => y.id === x.id))]; } o.v = VERSION; return o; };
 let S, demo = false, saveErr = false, view = 'heute', day = today(), shownToday = today(), pending = null, dl = null, tt, openGoal = '', fresh = false;
 const opn = new Set();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); return j ? migrate(j) : empty(); } catch { return empty(); } };
@@ -240,13 +246,14 @@ function toast(msg, undo) {
 const change = (msg, fn) => { const before = JSON.stringify(S); fn(); save(); render(); toast(msg, before); };
 
 /* ---------- Aufgaben eines Tages ---------- */
+const malOn = (x, d) => x.frueher?.find(f => d <= f.bis)?.mal || x.mal || 1, cnt = (d, id) => (S.haken[d] || []).filter(i => i === id).length;
 function items(d) {
-  const t = today(), r = S.routinen.filter(x => x.ab <= d && (!x.bis || d <= x.bis) && x.tage.includes(wd(d))).map(x => ({ k: 'r', x, done: !!S.haken[d]?.includes(x.id) }));
-  const o = S.todos.filter(x => x.datum === d || x.erledigt === d || (d === t && x.datum < t && !x.erledigt)).map(x => ({ k: 't', x, done: !!x.erledigt, late: !x.erledigt && x.datum < t }));
+  const t = today(), r = S.routinen.filter(x => x.ab <= d && (!x.bis || d <= x.bis) && x.tage.includes(wd(d))).map(x => ({ k: 'r', x, mal: malOn(x, d), n: Math.min(cnt(d, x.id), malOn(x, d)), done: cnt(d, x.id) >= malOn(x, d) }));
+  const o = S.todos.filter(x => x.datum === d || x.erledigt === d || (d === t && x.datum < t && !x.erledigt)).map(x => ({ k: 't', x, mal: x.mal || 1, n: x.erledigt ? x.mal || 1 : x.anz || 0, done: !!x.erledigt, late: !x.erledigt && x.datum < t }));
   return [...o, ...r].sort((a, b) => a.done - b.done || (b.late || 0) - (a.late || 0));
 }
 const repeat = x => x.tage.length === 7 ? 'täglich' : x.tage === '01234' ? 'werktags' : [...x.tage].map(i => WD[i]).join(', ');
-const row = ({ k, x, done, late }) => `<li class="item ${done ? 'done' : ''}"><button class="chk" id="c-${esc(x.id)}" role="checkbox" aria-checked="${done}" aria-label="${esc(x.titel)}" data-a="tick" data-k="${k}" data-id="${esc(x.id)}"><i></i></button><button class="it" data-a="edit" data-k="${k}" data-id="${esc(x.id)}"><span>${esc(x.titel)}</span>${late ? `<small class="late">offen seit ${short(x.datum)}</small>` : ''}${k === 'r' || goalName(x.ziel) ? `<small>${esc([k === 'r' && repeat(x), k === 'r' && times('r:' + x.id) && 'Wecker ' + times('r:' + x.id), goalName(x.ziel) && 'Ziel: ' + goalName(x.ziel)].filter(Boolean).join(', '))}</small>` : ''}</button></li>`;
+const row = ({ k, x, done, late, mal = 1, n = 0 }) => `<li class="item ${done ? 'done' : ''}">${mal > 1 ? `<button class="chk" id="c-${esc(x.id)}" data-full="${done}" aria-label="${esc(x.titel)}, ${n} von ${mal} erledigt, ${done ? 'eins zurücknehmen' : 'einmal abhaken'}" data-a="tick" data-k="${k}" data-id="${esc(x.id)}"><i class="n">${n}/${mal}</i></button>` : `<button class="chk" id="c-${esc(x.id)}" role="checkbox" aria-checked="${done}" aria-label="${esc(x.titel)}" data-a="tick" data-k="${k}" data-id="${esc(x.id)}"><i></i></button>`}<button class="it" data-a="edit" data-k="${k}" data-id="${esc(x.id)}"><span>${esc(x.titel)}</span>${late ? `<small class="late">offen seit ${short(x.datum)}</small>` : ''}${k === 'r' || goalName(x.ziel) ? `<small>${esc([k === 'r' && repeat(x), k === 'r' && times('r:' + x.id) && 'Wecker ' + times('r:' + x.id), goalName(x.ziel) && 'Ziel: ' + goalName(x.ziel)].filter(Boolean).join(', '))}</small>` : ''}</button>${mal > 1 && n && !done ? `<button class="btn alt minus" data-a="untick" data-k="${k}" data-id="${esc(x.id)}" aria-label="${esc(x.titel)}: einmal zurücknehmen">−1</button>` : ''}</li>`;
 const face = m => `<svg viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="5" fill="${['#4a5f95', '#8397c4', '#c7d3df', '#f8e7a0', '#ffd13d'][m - 1]}"/><g fill="none" stroke="${m === 1 ? '#fff' : '#10292b'}" stroke-width="2.6" stroke-linecap="round"><path d="M11 12v2M23 12v2M10 ${23 - (m - 3)}Q17 ${23 + (m - 3) * 4} 24 ${23 - (m - 3)}"/></g></svg>`;
 const win = (d, label) => { const m = S.tage[d]?.stimmung, f = d > today(); return `<button class="win" data-a="day" data-d="${d}" ${d === day && view === 'heute' ? 'aria-current="date"' : ''} ${f && !label ? 'disabled' : ''} aria-label="${fmt(d)}${m ? ', Stimmung ' + MOODS[m - 1] : ''}"><span class="pane ${m ? 'm' + m : ''}"></span>${label ? WD[wd(d)] : ''}</button>`; };
 const sleepText = () => { const n = sleep(S.tage[day]); return n == null ? 'Trag beide Zeiten ein, dann steht hier die Schlafdauer.' : `${hm(n)} Stunden geschlafen`; };
@@ -261,7 +268,7 @@ ${z.warum ? `<p style="margin:8px 0 0">${esc(z.warum)}</p>` : ''}${e.length ? `<
 <details data-g="${esc(z.id)}" ${openGoal === z.id ? 'open' : ''}><summary class="txt">Etappen ${e.length ? 'ansehen' : 'anlegen'}</summary><ul>${e.map(s => `<li class="item ${s.erledigt ? 'done' : ''}"><button class="chk" id="c-${esc(s.id)}" role="checkbox" aria-checked="${!!s.erledigt}" aria-label="${esc(s.titel)}" data-a="tick" data-k="e" data-id="${esc(s.id)}"><i></i></button><button class="it" data-a="edit" data-k="e" data-id="${esc(s.id)}"><span>${esc(s.titel)}</span></button></li>`).join('')}</ul><form class="add" data-f="step" data-id="${esc(z.id)}"><input id="s-${esc(z.id)}" name="q" placeholder="Neue Etappe" aria-label="Neue Etappe für ${esc(z.titel)}" autocomplete="off" maxlength="200"><button class="btn">Anlegen</button></form></details></article>`;
     };
     const a = S.ziele.filter(z => !z.erreicht).sort((x, y) => (x.bis || '9') < (y.bis || '9') ? -1 : 1), b = S.ziele.filter(z => z.erreicht);
-    return `<header class="wall"><div class="wrap head"><h1>Ziele</h1><button class="btn" data-a="goal">Neues Ziel</button></div></header><div class="wrap">${a.map(card).join('') || `<section><h2>Worauf arbeitest du hin?</h2><p class="soft">Leg ein Ziel an und teile es in Etappen. Aufgaben und Routinen kannst du danach mit ihm verknüpfen.</p></section>`}${b.length ? `<h2 style="margin-top:32px">Erreicht</h2>${b.map(card).join('')}` : ''}</div>`;
+    return `<header class="wall"><div class="wrap head"><h1>Ziele</h1><button class="btn" data-a="goal">Neues Ziel</button></div></header><div class="wrap"><button class="txt" data-a="view" data-v="verwalten" style="margin-top:10px">Alles verwalten</button>${a.map(card).join('') || `<section><h2>Worauf arbeitest du hin?</h2><p class="soft">Leg ein Ziel an und teile es in Etappen. Aufgaben und Routinen kannst du danach mit ihm verknüpfen.</p></section>`}${b.length ? `<h2 style="margin-top:32px">Erreicht</h2>${b.map(card).join('')}` : ''}</div>`;
   },
   verlauf() {
     const t = today(), top = plus(t, -wd(t) - 49), ds = Array.from({ length: 30 }, (_, i) => plus(t, i - 29)), avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
@@ -301,9 +308,9 @@ function sheets() {
   const g = id => [goalName(id), id || ''], now = new Date();
   return [
     { name: 'Tage', cols: [C('Datum', 12, 'd'), C('Stimmung (1-5)', 15, 'n'), C('Energie (1-5)', 14, 'n'), C('Wasser (ml)', 12, 'n'), C('Mantra aufgesagt', 17), C('Gefühle', 30), C('Ins Bett', 11, 't'), C('Aufgestanden', 14, 't'), C('Schlafdauer (h)', 15, 'n'), C('Notiz', 60, 'w')], rows: Object.keys(S.tage).sort().map(d => { const x = S.tage[d], n = sleep(x); return [ser(d), x.stimmung || '', x.energie || '', x.wasser || '', x.mantra ? 'ja' : '', (x.gefuehle || []).join(', '), tm(x.bett), tm(x.auf), n == null ? '' : Math.round(n / 6) / 10, x.notiz || '']; }) },
-    { name: 'Aufgaben', cols: [C('Titel', 42), C('Datum', 12, 'd'), C('Erledigt am', 13, 'd'), C('Ziel', 30), C('Ziel-ID', 18), C('ID', 18)], rows: S.todos.map(o => [o.titel, ser(o.datum), ser(o.erledigt), ...g(o.ziel), o.id]) },
-    { name: 'Routinen', cols: [C('Titel', 42), C('Wochentage', 24), C('Ab', 12, 'd'), C('Bis', 12, 'd'), C('Ziel', 30), C('Ziel-ID', 18), C('ID', 18)], rows: S.routinen.map(r => [r.titel, [...r.tage].map(i => WD[i]).join(', '), ser(r.ab), ser(r.bis), ...g(r.ziel), r.id]) },
-    { name: 'Routinen erledigt', cols: [C('Datum', 12, 'd'), C('Routine', 42), C('Routine-ID', 18)], rows: Object.keys(S.haken).sort().flatMap(d => S.haken[d].map(id => [ser(d), S.routinen.find(r => r.id === id)?.titel || '', id])) },
+    { name: 'Aufgaben', cols: [C('Titel', 42), C('Datum', 12, 'd'), C('Erledigt am', 13, 'd'), C('Pro Tag', 9, 'n'), C('Davon geschafft', 15, 'n'), C('Ziel', 30), C('Ziel-ID', 18), C('ID', 18)], rows: S.todos.map(o => [o.titel, ser(o.datum), ser(o.erledigt), o.mal || 1, o.anz || '', ...g(o.ziel), o.id]) },
+    { name: 'Routinen', cols: [C('Titel', 42), C('Wochentage', 24), C('Pro Tag', 9, 'n'), C('Früher pro Tag', 24), C('Ab', 12, 'd'), C('Bis', 12, 'd'), C('Ziel', 30), C('Ziel-ID', 18), C('ID', 18)], rows: S.routinen.map(r => [r.titel, [...r.tage].map(i => WD[i]).join(', '), r.mal || 1, (r.frueher || []).map(f => `${f.mal} bis ${f.bis}`).join('; '), ser(r.ab), ser(r.bis), ...g(r.ziel), r.id]) },
+    { name: 'Routinen erledigt', cols: [C('Datum', 12, 'd'), C('Routine', 42), C('Anzahl', 9, 'n'), C('Routine-ID', 18)], rows: Object.keys(S.haken).sort().flatMap(d => [...new Set(S.haken[d])].map(id => [ser(d), S.routinen.find(r => r.id === id)?.titel || '', cnt(d, id), id])) },
     { name: 'Ziele', cols: [C('Titel', 42), C('Warum', 50, 'w'), C('Bis', 12, 'd'), C('Erreicht am', 13, 'd'), C('ID', 18)], rows: S.ziele.map(z => [z.titel, z.warum || '', ser(z.bis), ser(z.erreicht), z.id]) },
     { name: 'Etappen', cols: [C('Titel', 42), C('Erledigt am', 13, 'd'), C('Ziel', 30), C('Ziel-ID', 18), C('ID', 18)], rows: S.etappen.map(e => [e.titel, ser(e.erledigt), ...g(e.ziel), e.id]) },
     ...moreSheets(),
@@ -311,7 +318,7 @@ function sheets() {
   ];
 }
 async function fromExcel(buf) {
-  const X = await Xlsx.read(buf), warn = [], s = empty(), ver = +(X.Info?.find(r => r[0] === 'Formatversion')?.[1] ?? 1), need = ['Tage', 'Aufgaben', 'Routinen', 'Routinen erledigt', 'Ziele', 'Etappen', ...(ver > 1 ? MORE : []), 'Info'], miss = need.filter(n => !X[n]);
+  const X = await Xlsx.read(buf), warn = [], s = empty(), ver = +(X.Info?.find(r => r[0] === 'Formatversion')?.[1] ?? 1), need = ['Tage', 'Aufgaben', 'Routinen', 'Routinen erledigt', 'Ziele', 'Etappen', ...(ver > 1 ? MORE : []), ...(ver > 2 ? ['Reihenfolge'] : []), 'Info'], miss = need.filter(n => !X[n]);
   if (miss.length) throw Error(`Es ${miss.length === 1 ? 'fehlt das Blatt' : 'fehlen die Blätter'} ${miss.join(', ')}. Wähle eine Datei, die aus Tagewerk exportiert wurde.`);
   s.routinen = []; const rows = n => { const [h = [], ...r] = X[n] || [], head = h.map(x => String(x).trim()); return r.map((a, i) => ({ nr: `${n}, Zeile ${i + 2}`, any: a.some(x => x !== ''), g: k => a[head.indexOf(k)] ?? '' })).filter(x => x.any); };
   const heads = (n, ...k) => { const h = (X[n][0] || []).map(x => String(x).trim()), m = k.filter(x => !h.includes(x)); if (m.length) throw Error(`Im Blatt ${n} fehlt die Spalte ${m.join(', ')}.`); };
@@ -331,9 +338,10 @@ async function fromExcel(buf) {
   for (const r of rows('Ziele')) { const t = title(r); if (t) s.ziele.push({ id: id(r), titel: t, warum: String(r.g('Warum')), bis: chk(r, date(r.g('Bis')), 'Datum'), erreicht: chk(r, date(r.g('Erreicht am')), 'Datum') }); }
   const goal = r => { const i = String(r.g('Ziel-ID')).trim(), n = String(r.g('Ziel')).trim(); return s.ziele.find(z => i && z.id === i)?.id || s.ziele.find(z => n && z.titel === n)?.id || ''; };
   for (const r of rows('Etappen')) { const t = title(r), z = goal(r); if (t && !z) warn.push(`${r.nr}: kein passendes Ziel`); else if (t) s.etappen.push({ id: id(r), titel: t, erledigt: chk(r, date(r.g('Erledigt am')), 'Datum'), ziel: z }); }
-  for (const r of rows('Aufgaben')) { const t = title(r), d = date(r.g('Datum')); if (!t) continue; if (!d) { warn.push(`${r.nr}: Datum fehlt oder ist nicht lesbar`); continue; } s.todos.push({ id: id(r), titel: t, datum: d, erledigt: chk(r, date(r.g('Erledigt am')), 'Datum'), ziel: goal(r) }); }
-  for (const r of rows('Routinen')) { const t = title(r), w = String(r.g('Wochentage')), tage = WD.map((x, i) => new RegExp(`\\b${x}\\b`, 'i').test(w) ? i : '').join(''); if (!t) continue; if (!tage) { warn.push(`${r.nr}: keine Wochentage`); continue; } s.routinen.push({ id: id(r), titel: t, tage, ab: chk(r, date(r.g('Ab')), 'Datum') || '2000-01-01', bis: chk(r, date(r.g('Bis')), 'Datum'), ziel: goal(r) }); }
-  for (const r of rows('Routinen erledigt')) { const d = date(r.g('Datum')), i = String(r.g('Routine-ID')).trim(), x = s.routinen.find(q => q.id === i) || s.routinen.find(q => q.titel === String(r.g('Routine')).trim()); if (!d || !x) warn.push(`${r.nr}: Datum oder Routine nicht zuzuordnen`); else if (!(s.haken[d] ??= []).includes(x.id)) s.haken[d].push(x.id); }
+  const pro = r => { const n = Math.min(20, Math.floor(nz(r.g('Pro Tag')))); return n > 1 ? { mal: n } : {}; };
+  for (const r of rows('Aufgaben')) { const t = title(r), d = date(r.g('Datum')); if (!t) continue; if (!d) { warn.push(`${r.nr}: Datum fehlt oder ist nicht lesbar`); continue; } s.todos.push({ id: id(r), titel: t, datum: d, erledigt: chk(r, date(r.g('Erledigt am')), 'Datum'), ziel: goal(r), ...pro(r) }); const y = s.todos.at(-1), n = Math.floor(nz(r.g('Davon geschafft'))); if (!y.erledigt && n > 0 && n < (y.mal || 1)) y.anz = n; }
+  for (const r of rows('Routinen')) { const t = title(r), w = String(r.g('Wochentage')), tage = WD.map((x, i) => new RegExp(`\\b${x}\\b`, 'i').test(w) ? i : '').join(''); if (!t) continue; if (!tage) { warn.push(`${r.nr}: keine Wochentage`); continue; } s.routinen.push({ id: id(r), titel: t, tage, ab: chk(r, date(r.g('Ab')), 'Datum') || '2000-01-01', bis: chk(r, date(r.g('Bis')), 'Datum'), ziel: goal(r), ...pro(r) }); const fr = [...String(r.g('Früher pro Tag')).matchAll(/(\d+) bis (\d{4}-\d\d-\d\d)/g)].map(m => ({ bis: m[2], mal: +m[1] })); if (fr.length) s.routinen.at(-1).frueher = fr; }
+  for (const r of rows('Routinen erledigt')) { const d = date(r.g('Datum')), i = String(r.g('Routine-ID')).trim(), x = s.routinen.find(q => q.id === i) || s.routinen.find(q => q.titel === String(r.g('Routine')).trim()); if (!d || !x) warn.push(`${r.nr}: Datum oder Routine nicht zuzuordnen`); else if (!(s.haken[d] ??= []).includes(x.id)) for (let n = Math.max(1, Math.min(20, Math.floor(nz(r.g('Anzahl'))))); n--;) s.haken[d].push(x.id); }
   for (const r of rows('Tage')) {
     const d = date(r.g('Datum')); if (!d) { warn.push(`${r.nr}: Datum fehlt oder ist nicht lesbar`); continue; } if (s.tage[d]) { warn.push(`${r.nr}: Datum kommt doppelt vor`); continue; }
     const x = {}, m = r.g('Stimmung (1-5)'); if (m !== '') { if ([1, 2, 3, 4, 5].includes(+m)) x.stimmung = +m; else warn.push(`${r.nr}: Stimmung muss 1 bis 5 sein`); }
@@ -368,26 +376,33 @@ async function exportXlsx() {
 const opts = z => `<option value="">Kein Ziel</option>${S.ziele.filter(x => !x.erreicht || x.id === z).map(x => `<option value="${esc(x.id)}" ${x.id === z ? 'selected' : ''}>${esc(x.titel)}</option>`).join('')}`;
 let ctx = null;
 function show(html, c) { ctx = c; $('#dlg').innerHTML = html; if (!$('#dlg').open) $('#dlg').showModal(); }
-const foot = (del, extra = '') => `<div class="wraprow"><button class="btn">Speichern</button><button type="button" class="btn alt" data-a="close">Abbrechen</button>${extra}${del ? '<button type="button" class="btn bad" data-a="del">Löschen</button>' : ''}</div>`;
+const foot = (del, extra = '') => `<div class="wraprow"><button class="btn">Speichern</button><button type="button" class="btn alt" data-a="close">Abbrechen</button>${extra}${del ? '<button type="button" class="btn bad" data-a="delAsk">Löschen</button>' : ''}</div>`;
 function taskDlg(k, x, isNew) {
   if (k === 'e') return show(`<form data-f="task"><h2>Etappe bearbeiten</h2><label>Titel<input name="titel" id="d-titel" required maxlength="200" value="${esc(x.titel)}"></label>${foot(1)}</form>`, { k, x });
   const t = x.tage ?? '';
   show(`<form data-f="task"><h2>${isNew ? 'Neue Aufgabe' : k === 'r' ? 'Routine bearbeiten' : 'Aufgabe bearbeiten'}</h2><label>Titel<input name="titel" id="d-titel" required maxlength="200" value="${esc(x.titel)}"></label>
 ${isNew ? `<label>Wiederholung<select name="rep" id="d-rep"><option value="">Einmalig</option><option value="0123456">Täglich</option><option value="01234">Werktags</option><option value="x">Bestimmte Wochentage</option></select></label>` : ''}
 <div id="d-days" ${k === 'r' ? '' : 'hidden'}><div class="days" role="group" aria-label="Wochentage">${WD.map((w, i) => `<button type="button" class="tag" data-a="wd" data-i="${i}" aria-pressed="${t.includes(i)}">${w}</button>`).join('')}</div></div>
-<label><span id="d-dl">${k === 'r' ? 'Ab' : 'Datum'}</span><input type="date" name="datum" id="d-datum" required value="${esc(x.datum || x.ab)}"></label><label>Ziel<select name="ziel" id="d-ziel">${opts(x.ziel)}</select></label><p id="d-err" class="soft" role="alert" hidden>Wähle mindestens einen Wochentag.</p>${foot(!isNew, k === 'r' && !isNew && !x.bis ? `<button type="button" class="btn alt" data-a="bell" data-p="r:${esc(x.id)}">Wecker stellen</button><button type="button" class="btn alt" data-a="endR">Ab heute beenden</button>` : '')}</form>`, { k, x, isNew });
+<label><span id="d-dl">${k === 'r' ? 'Ab' : 'Datum'}</span><input type="date" name="datum" id="d-datum" required value="${esc(x.datum || x.ab)}"></label><label>Wie oft am Tag?<input type="number" name="mal" id="d-mal" inputmode="numeric" min="1" max="20" required value="${x.mal || 1}"></label><label>Ziel<select name="ziel" id="d-ziel">${opts(x.ziel)}</select></label><p id="d-err" class="soft" role="alert" hidden>Wähle mindestens einen Wochentag.</p>${foot(!isNew, k === 'r' && !isNew && x.bis ? '<button type="button" class="btn alt" data-a="resumeR">Wieder aufnehmen</button>' : k === 'r' && !isNew ? `<button type="button" class="btn alt" data-a="bell" data-p="r:${esc(x.id)}">Wecker stellen</button><button type="button" class="btn alt" data-a="endR">Ab heute beenden</button>` : '')}</form>`, { k, x, isNew });
 }
 function goalDlg(z) { show(`<form data-f="goal"><h2>${z ? 'Ziel bearbeiten' : 'Neues Ziel'}</h2><label>Ziel<input name="titel" id="z-titel" required maxlength="200" value="${esc(z?.titel)}"></label><label>Warum ist es dir wichtig?<textarea name="warum" id="z-warum" maxlength="2000">${esc(z?.warum)}</textarea></label><label>Bis wann? (optional)<input type="date" name="bis" id="z-bis" value="${esc(z?.bis)}"></label>${foot(z, z ? `<button type="button" class="btn alt" data-a="reach">${z.erreicht ? 'Wieder öffnen' : 'Als erreicht markieren'}</button>` : '')}</form>`, { k: 'z', x: z }); }
 const coll = k => ({ t: S.todos, r: S.routinen, e: S.etappen, z: S.ziele })[k], find = (k, id) => coll(k).find(x => x.id === id);
 
 /* ---------- Bedienung ---------- */
+// Eine Wiederholung dazu oder zurück
+function step(k, id, by) {
+  const x = find(k, id);
+  if (k === 'r') { const h = S.haken[day] ??= []; by > 0 ? h.push(id) : h.includes(id) && h.splice(h.lastIndexOf(id), 1); if (!h.length) delete S.haken[day]; return; }
+  const m = x.mal || 1, n = Math.max(0, (x.erledigt ? m : x.anz || 0) + by); x.erledigt = n >= m ? (day < today() ? day : today()) : ''; if (n && n < m) x.anz = n; else delete x.anz;
+}
 const A = {
-  view(b) { view = b.dataset.v; fresh = true; if (view === 'heute' || view === 'essen' && !b.dataset.stay) day = today(); pending = null; render(); scrollTo(0, 0); },
+  untick(b) { step(b.dataset.k, b.dataset.id, -1); save(); render(); },
+  view(b) { view = b.dataset.v; fresh = true; sorting = false; if (view === 'heute' || view === 'essen' && !b.dataset.stay) day = today(); pending = null; render(); scrollTo(0, 0); },
   day(b) { if (view !== 'essen') view = 'heute'; fresh = true; day = b.dataset.d; render(); scrollTo(0, 0); },
   tick(b) {
     const { k, id } = b.dataset;
-    if (k === 'r') { const h = S.haken[day] ??= [], i = h.indexOf(id); i < 0 ? h.push(id) : h.splice(i, 1); if (!h.length) delete S.haken[day]; }
-    else { const x = find(k, id); x.erledigt = x.erledigt ? '' : k === 't' && day < today() ? day : today(); if (k === 'e') openGoal = x.ziel; }
+    if (k === 'r') step(k, id, cnt(day, id) >= malOn(find(k, id), day) ? -1 : 1); else if (k === 't') step(k, id, find(k, id).erledigt ? -1 : 1);
+    else { const x = find(k, id); x.erledigt = x.erledigt ? '' : today(); if (k === 'e') openGoal = x.ziel; }
     save(); render();
   },
   mood(b) { const x = D(day), m = +b.dataset.m; x.stimmung = x.stimmung === m ? 0 : m; clean(day); save(); render(); },
@@ -433,9 +448,9 @@ addEventListener('submit', e => {
     const { k, x, isNew } = ctx, rep = k === 'r' || v.rep, tage = [...document.querySelectorAll('#d-days [aria-pressed=true]')].map(b => b.dataset.i).join('');
     if (rep && !tage) return void ($('#d-err').hidden = false);
     if (k === 'e') x.titel = t;
-    else if (rep) { const r = { titel: t, tage, ab: v.datum, ziel: v.ziel }; isNew ? S.routinen.push({ id: uid(), bis: '', ...r }) : Object.assign(x, r); }
-    else { const o = { titel: t, datum: v.datum, ziel: v.ziel }; isNew ? S.todos.push({ id: uid(), erledigt: '', ...o }) : Object.assign(x, o); }
-    $('#dlg').close(); if (isNew && !rep && v.datum !== day) toast(`Geplant für ${fmt(v.datum)}`);
+    else if (rep) { if (!isNew) setMal(x, +v.mal); const r = { titel: t, tage, ab: v.datum, ziel: v.ziel }; isNew ? S.routinen.push({ id: uid(), bis: '', ...(v.mal > 1 ? { mal: +v.mal } : {}), ...r }) : Object.assign(x, r); }
+    else { const o = { titel: t, datum: v.datum, ziel: v.ziel }; const y = isNew ? { id: uid(), erledigt: '' } : x, n = y.erledigt ? y.mal || 1 : y.anz || 0; Object.assign(y, o); if (+v.mal !== (y.mal || 1)) { +v.mal > 1 ? y.mal = +v.mal : delete y.mal; if (n >= +v.mal) { y.erledigt ||= today(); delete y.anz; } else { y.erledigt = ''; if (n) y.anz = n; else delete y.anz; } } if (isNew) S.todos.push(y); }
+    $('#dlg').close(); if (isNew && !rep && v.datum !== day && view === 'heute') toast(`Geplant für ${fmt(v.datum)}`);
   }
   save(); render();
 });
@@ -492,17 +507,17 @@ let lastRing = '';
 setInterval(() => { const n = new Date(), z = `${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}`, k = today() + z; if (k === lastRing || demo) return; const w = S.wecker.filter(x => x.zeit === z && x.tage.includes(wd(today()))); if (w.length) { lastRing = k; toast(w.map(x => pname(x.punkt)).join(' / ')); navigator.vibrate?.([300, 150, 300]); } }, 1e4);
 
 /* ---------- Tagesstand ---------- */
-// Ein Eintrag: {k: Sprungziel, n: Name, v: Wert, z: Ziel (0 = keins), t: Anzeige, w: Kurzname fürs Widget, u: Einheit fürs Widget, c: Name zum Abhaken}
+// Ein Eintrag: {id: Kürzel für die Reihenfolge (fehlt = k), k: Sprungziel, n: Name, v: Wert, z: Ziel (0 = keins), t: Anzeige, w: Kurzname fürs Widget, u: Einheit fürs Widget, c: Name zum Abhaken}
 function stand(d) {
   const g = S.soll, x = S.tage[d] || {}, sp = act(S.supp, d), l = items(d), t = l.filter(i => i.k === 't'), ro = l.filter(i => i.k === 'r'), r = [], yes = (v, y = 'erledigt') => v ? y : 'offen';
-  if (t.length) { const n = t.filter(i => i.done).length; r.push({ k: 'aufgaben', n: 'Aufgaben', v: n, z: t.length, t: `${n} von ${t.length}` }); }
-  for (const { x: q, done } of S.routinen.flatMap(q => ro.filter(i => i.x === q))) r.push({ k: 'aufgaben', n: q.titel, v: +done, z: 1, t: yes(done), ro: 1 });
+  if (t.length) { const n = sum(t, i => i.n), z = sum(t, i => i.mal); r.push({ k: 'aufgaben', n: 'Aufgaben', v: n, z, t: `${n} von ${z}` }); }
+  for (const { x: q, done, mal, n } of S.routinen.flatMap(q => ro.filter(i => i.x === q))) r.push({ id: 'r:' + q.id, k: 'aufgaben', n: q.titel, v: n, z: mal, t: mal > 1 ? `${n} von ${mal}` : yes(done), ro: 1 });
   if (S.mantras.length) r.push({ k: 'mantra', n: 'Mantra', v: x.mantra ? 1 : 0, z: 1, t: yes(x.mantra) });
   if (sp.length) { const n = sp.filter(q => S.genommen[d]?.includes(q.id)).length; r.push({ k: 'supp', n: 'Supplemente', v: n, z: sp.length, t: `${n} von ${sp.length}` }); }
   const w = x.wasser || 0, m = sum(on(S.sport, d), q => q.min), le = sum(on(S.lesen, d), q => q.min), e = nut(d, 'e'), sl = sleep(x), ab = (x.stimmung ? 1 : 0) + (x.energie ? 1 : 0), sn = (x.bett ? 1 : 0) + (x.auf ? 1 : 0);
   r.push({ k: 'wasser', n: 'Wasser', v: w, z: g.wasser || 0, t: `${liter(w)}${g.wasser ? ' / ' + liter(g.wasser) : ''} l`, u: 'ml' }, { k: 'sport', n: 'Sport', v: m, z: g.sport || 0, t: `${m}${g.sport ? ' / ' + g.sport : ''} min`, u: 'min' }, { k: 'lesen', n: 'Lesen', v: le, z: g.lesen || 0, t: `${le}${g.lesen ? ' / ' + g.lesen : ''} min`, u: 'min' }, { k: 'essen', n: 'Eiweiß', v: e, z: g.e || 0, t: `${de(e, 0)}${g.e ? ' / ' + de(g.e, 0) : ''} g`, u: 'g' },
     { k: 'schlaf', n: 'Schlaf', v: sn, z: 2, t: sl != null ? hm(sl) + ' h' : sn ? 'Zeit fehlt' : 'offen' }, { k: 'abschluss', n: 'Tagesabschluss', v: ab, z: 2, t: ab === 2 ? 'erledigt' : ab ? x.stimmung ? 'Energie fehlt' : 'Stimmung fehlt' : 'offen', w: 'Abschluss' });
-  return r;
+  return inOrder(r);
 }
 const ok = i => i.z > 0 && i.v >= i.z;
 // Eine Textzeile für das Homescreen-Widget, höchstens 500 Zeichen
@@ -525,10 +540,10 @@ V.heute = () => {
   return `${dayHead(name)}<div class="wrap">${tip()}${day !== t ? `<button class="txt" data-a="day" data-d="${t}">Zurück zu heute</button>` : ''}
 ${!demo && hasData() && age >= 7 && day === t ? `<div class="note row"><span class="grow">${S.backup ? `Letztes Backup vor ${age} Tagen.` : 'Noch kein Backup erstellt.'}</span><button class="txt" data-a="view" data-v="daten">Zum Backup</button></div>` : ''}
 ${m && past ? `<div class="mantra" id="s-mantra"><button class="chk" id="c-mantra" role="checkbox" aria-checked="${!!x.mantra}" aria-label="Mantra aufgesagt" data-a="mantraOk"><i></i></button><p>${esc(m.text)}</p></div>` : ''}
-${past ? `<section aria-label="Tagesstand">${(l => { const a = l.filter(i => i.z > 0), n = a.filter(i => !ok(i)).length; return `<p class="big" style="margin-bottom:8px"><b>${n ? n + ' offen' : 'Alles erledigt'}</b><span class="soft">${n ? `von ${a.length}` : ''}</span></p>${l.map(i => `<button class="st ${ok(i) ? 'ok' : ''}" data-a="jump" data-k="${i.k}"><span>${esc(i.n)}</span><span class="bar"><i style="width:${pct(i.v, i.z)}%"></i></span><b>${i.t}</b></button>`).join('')}`; })(stand(day))}${day === t ? '<button class="txt" data-a="toWidget">An Widget senden</button>' : ''}</section>` : ''}
+${past && sorting ? sortList() : past ? `<section aria-label="Tagesstand">${(l => { const a = l.filter(i => i.z > 0), n = a.filter(i => !ok(i)).length; return `<p class="big" style="margin-bottom:8px"><b>${n ? n + ' offen' : 'Alles erledigt'}</b><span class="soft">${n ? `von ${a.length}` : ''}</span></p>${l.map(i => `<button class="st ${ok(i) ? 'ok' : ''}" data-a="jump" data-k="${i.k}"><span>${esc(i.n)}</span><span class="bar"><i style="width:${pct(i.v, i.z)}%"></i></span><b>${i.t}</b></button>`).join('')}`; })(stand(day))}<div class="wraprow" style="gap:4px 20px"><button class="txt" data-a="sortOn">Reihenfolge ändern</button>${day === t ? '<button class="txt" data-a="toWidget">An Widget senden</button>' : ''}</div></section>` : ''}
 <section id="s-aufgaben"><h2>Aufgaben und Routinen</h2>${list.length ? `<p class="soft">${open ? `${open} von ${list.length} offen` : 'Alles erledigt'}</p><ul>${list.map(row).join('')}</ul>` : `<p class="soft">Für diesen Tag ist nichts geplant.</p>`}
 <form class="add" data-f="quick"><input id="quick" data-keep name="q" placeholder="Neue Aufgabe" aria-label="Neue Aufgabe" autocomplete="off" maxlength="200" enterkeyhint="done"><button class="btn">Anlegen</button></form>
-<button class="txt" data-a="new">Mit Datum, Wiederholung oder Ziel anlegen</button>
+<div class="wraprow" style="gap:4px 20px"><button class="txt" data-a="new">Mit Häufigkeit, Datum oder Ziel anlegen</button><button class="txt" data-a="view" data-v="verwalten">Verwalten</button></div>
 ${day === t && later.length ? `<details data-o="later" ${opn.has('later') ? 'open' : ''}><summary class="txt">Geplant (${later.length})</summary><ul>${later.map(o => `<li class="item"><button class="it" data-a="edit" data-k="t" data-id="${esc(o.id)}"><span>${esc(o.titel)}</span><small>${fmt(o.datum, { weekday: 'short', day: 'numeric', month: 'short' })}</small></button></li>`).join('')}</ul></details>` : ''}</section>
 ${!past ? '' : `<section id="s-supp">${sec('Supplemente', 'supp')}${sp.length ? `<ul>${sp.map(suppRow).join('')}</ul>` : '<p class="soft">Leg deine Supplemente einmal an, dann hakst du sie hier täglich ab.</p>'}<button class="txt" data-a="${sp.length ? 'view' : 'supp'}" data-v="supp">${sp.length ? 'Supplemente verwalten' : 'Supplement anlegen'}</button></section>
 <section id="s-wasser">${sec('Wasser', 'wasser')}<p class="big"><b>${liter(w)} l</b><span class="soft">${g.wasser ? w >= g.wasser ? 'Tagesziel erreicht' : `noch ${liter(g.wasser - w)} l bis zum Ziel` : ''}</span></p><div class="bar"><i style="width:${pct(w, g.wasser)}%"></i></div><div class="chips">${[150, 250, 330, 500].map(n => `<button class="btn alt" data-a="drink" data-n="${n}" aria-label="${n} Milliliter hinzufügen">+${n}</button>`).join('')}</div><form class="add" data-f="wasser"><input id="ml" data-keep name="ml" type="number" inputmode="numeric" min="1" max="5000" required placeholder="Menge in ml" aria-label="Getrunkene Menge in Milliliter"><button class="btn">Eintragen</button></form><div class="wraprow" style="gap:4px 20px"><button class="txt" data-a="goalSet" data-k="wasser">Ziel ändern</button>${w ? '<button class="txt" data-a="waterSet">Tagesmenge korrigieren</button>' : ''}</div></section>
@@ -543,7 +558,7 @@ ${!past ? '' : `<section id="s-supp">${sec('Supplemente', 'supp')}${sp.length ? 
 
 /* ---------- Bereich Mehr ---------- */
 V.mehr = () => {
-  const a = act(S.supp, today()).length, n = S.wecker.filter(w => w.kal !== sig(w)).length, l = [['supp', 'Supplemente', a ? `${a} aktiv` : 'Anlegen und verwalten'], ['buecher', 'Leseliste', S.buecher.length ? `${S.buecher.filter(b => b.status === 'liest').length} angefangen, ${S.buecher.filter(b => b.status === 'will').length} vorgemerkt` : 'Gelesen, angefangen, vorgemerkt'], ['mantras', 'Mantras', S.mantras.length ? `${S.mantras.length} aufgeschrieben` : 'Aufschreiben und erinnern lassen'], ['wecker', 'Wecker', S.wecker.length ? `${S.wecker.length} gestellt${n ? `, ${n} noch nicht im Kalender` : ''}` : 'Für jeden Tracking-Punkt'], ['soll', 'Tagesziele', 'Wasser, Sport, Lesen, Kalorien, Nährstoffe'], ['foto', 'Foto-Auswertung', ask ? 'Über dein Claude-Konto' : KI.key ? 'API-Schlüssel hinterlegt' : 'Einrichten'], ['daten', 'Backup', S.backup ? `Zuletzt am ${short(S.backup)}` : 'Excel exportieren und einlesen']];
+  const a = act(S.supp, today()).length, n = S.wecker.filter(w => w.kal !== sig(w)).length, l = [['verwalten', 'Aufgaben, Routinen und Ziele', 'Ändern, beenden und löschen'], ['supp', 'Supplemente', a ? `${a} aktiv` : 'Anlegen und verwalten'], ['buecher', 'Leseliste', S.buecher.length ? `${S.buecher.filter(b => b.status === 'liest').length} angefangen, ${S.buecher.filter(b => b.status === 'will').length} vorgemerkt` : 'Gelesen, angefangen, vorgemerkt'], ['mantras', 'Mantras', S.mantras.length ? `${S.mantras.length} aufgeschrieben` : 'Aufschreiben und erinnern lassen'], ['wecker', 'Wecker', S.wecker.length ? `${S.wecker.length} gestellt${n ? `, ${n} noch nicht im Kalender` : ''}` : 'Für jeden Tracking-Punkt'], ['soll', 'Tagesziele', 'Wasser, Sport, Lesen, Kalorien, Nährstoffe'], ['foto', 'Foto-Auswertung', ask ? 'Über dein Claude-Konto' : KI.key ? 'API-Schlüssel hinterlegt' : 'Einrichten'], ['daten', 'Backup', S.backup ? `Zuletzt am ${short(S.backup)}` : 'Excel exportieren und einlesen']];
   return `<header class="wall"><div class="wrap"><h1>Mehr</h1></div></header><div class="wrap" style="padding-top:10px">${l.map(([v, t, s]) => `<button class="link" data-a="view" data-v="${v}"><span><b>${t}</b><small>${s}</small></span></button>`).join('')}</div>`;
 };
 V.supp = () => {
@@ -627,7 +642,7 @@ function moreFacts(ds) {
 function matrix(ds) {
   const g = S.soll, r = []; if (S.supp.length) r.push(['Supplemente', d => { const a = act(S.supp, d); return a.length && a.every(x => S.genommen[d]?.includes(x.id)); }]);
   if (g.wasser) r.push(['Wasser', d => (S.tage[d]?.wasser || 0) >= g.wasser]); if (g.sport) r.push(['Sport', d => sum(on(S.sport, d), x => x.min) >= g.sport]); if (g.lesen) r.push(['Lesen', d => sum(on(S.lesen, d), x => x.min) >= g.lesen]); if (g.e) r.push(['Eiweiß', d => nut(d, 'e') >= g.e]); if (S.mantras.length) r.push(['Mantra', d => S.tage[d]?.mantra]);
-  for (const x of S.routinen.filter(x => !x.bis || x.bis >= ds[0])) r.push([x.titel, d => S.haken[d]?.includes(x.id)]);
+  for (const x of S.routinen.filter(x => !x.bis || x.bis >= ds[0])) r.push([x.titel, d => cnt(d, x.id) >= malOn(x, d)]);
   return `<h3 style="margin:28px 0 4px">Erreicht in den letzten 14 Tagen</h3><div class="mx"><span></span>${ds.map((d, i) => `<small>${i % 2 ? dt(d).getDate() : ''}</small>`).join('')}</div>${r.map(([n, f]) => { const y = ds.map(f); return `<div class="mx" role="img" aria-label="${esc(n)}: ${y.filter(Boolean).length} von 14 Tagen"><span>${esc(n)}</span>${y.map(v => `<i class="${v ? 'y' : ''}"></i>`).join('')}</div>`; }).join('')}`;
 }
 
@@ -643,9 +658,11 @@ const moreSheets = () => [
   { name: MORE[5], cols: [C('Datum', 12, 'd'), C('Uhrzeit', 9, 't'), C('Mahlzeit', 42), ...NUT.map(n => C(nh(n), 16, 'n')), C('Hinweis', 50, 'w'), ID], rows: S.essen.map(m => [ser(m.datum), tm(m.zeit), m.name, ...NUT.map(n => m.n[n[0]] ?? ''), m.hinweis, m.id]) },
   { name: MORE[6], cols: [C('Mantra', 70, 'w'), ID], rows: S.mantras.map(m => [m.text, m.id]) },
   { name: MORE[7], cols: [C('Uhrzeit', 9, 't'), C('Wochentage', 26), C('Erinnerung', 42), C('Punkt', 24), ID], rows: S.wecker.map(w => [tm(w.zeit), [...w.tage].map(i => WD[i]).join(', '), pname(w.punkt), w.punkt, w.id]) },
-  { name: MORE[8], cols: [C('Ziel', 30), C('Wert pro Tag', 14, 'n')], rows: SZ.map(z => [nh(z), S.soll[z[0]] || '']) }
+  { name: MORE[8], cols: [C('Ziel', 30), C('Wert pro Tag', 14, 'n')], rows: SZ.map(z => [nh(z), S.soll[z[0]] || '']) },
+  { name: 'Reihenfolge', cols: [C('Platz', 8, 'n'), C('Punkt', 42), C('Kürzel', 24)], rows: S.ordnung.map((k, i) => [i + 1, keyName(k), k]) }
 ];
 function moreImport(s, { rows, date, time, chk, id, warn, heads, ver }) {
+  if (ver > 2) s.ordnung = rows('Reihenfolge').map(r => String(r.g('Kürzel')).trim()).filter(Boolean);
   if (ver < 2) { s.routinen.push(...seeds().filter(x => !s.routinen.some(y => y.id === x.id))); return; }
   heads(MORE[0], 'Name', 'ID'); heads(MORE[1], 'Datum', 'Supplement-ID'); heads(MORE[2], 'Datum', 'Minuten'); heads(MORE[3], 'Titel', 'Status', 'ID'); heads(MORE[4], 'Datum', 'Minuten'); heads(MORE[5], 'Datum', 'Mahlzeit', nh(NUT[0])); heads(MORE[6], 'Mantra'); heads(MORE[7], 'Uhrzeit', 'Wochentage', 'Punkt'); heads(MORE[8], 'Ziel', 'Wert pro Tag');
   const T = (r, k) => String(r.g(k)).trim(), N = (r, k) => nz(r.g(k)), bad = (r, t) => void warn.push(`${r.nr}: ${t}`), day = r => date(r.g('Datum')) || bad(r, 'Datum fehlt oder ist nicht lesbar');
@@ -675,6 +692,77 @@ function moreSample(s, t) {
     M.slice(0, i ? 3 : 2).forEach(([zeit, name, v], j) => s.essen.push({ id: `k${i}-${j}`, datum: d, zeit, name, hinweis: '', n: Object.fromEntries(NUT.map((n, x) => [n[0], v[x]])) }));
   }
 }
+
+/* ========== Reihenfolge der Übersicht und Verwaltung von Aufgaben, Routinen, Zielen ========== */
+let sorting = false;
+const FIX = { aufgaben: 'Aufgaben', mantra: 'Mantra', supp: 'Supplemente', wasser: 'Wasser', sport: 'Sport', lesen: 'Lesen', essen: 'Eiweiß', schlaf: 'Schlaf', abschluss: 'Tagesabschluss' };
+const keyOf = i => i.id || i.k, keyName = k => FIX[k] || S.routinen.find(r => 'r:' + r.id === k)?.titel || '';
+const stdKeys = () => { const [a, ...b] = Object.keys(FIX); return [a, ...S.routinen.map(r => 'r:' + r.id), ...b]; };
+// Gespeicherte Reihenfolge. Neue Punkte kommen hinter ihren Vorgänger aus der Standardreihenfolge.
+function orderKeys() {
+  const std = stdKeys(), o = S.ordnung.filter((k, i, a) => std.includes(k) && a.indexOf(k) === i);
+  std.forEach((k, i) => { if (!o.includes(k)) o.splice(i ? o.indexOf(std[i - 1]) + 1 : 0, 0, k); });
+  return o;
+}
+const inOrder = l => { const o = orderKeys(); return l.sort((a, b) => o.indexOf(keyOf(a)) - o.indexOf(keyOf(b))); };
+const sortList = () => `<section aria-label="Reihenfolge ändern"><h2>Reihenfolge ändern</h2><p class="soft">Zieh einen Punkt am Griff an seinen Platz. Das Widget übernimmt die Reihenfolge beim nächsten Senden.</p><ul class="sort" id="sort">${stand(day).map(i => `<li data-key="${esc(keyOf(i))}"><span>${esc(i.n)}</span><button class="grip" id="grip-${esc(keyOf(i))}" aria-label="${esc(i.n)} verschieben, mit den Pfeiltasten hoch und runter"><svg viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></svg></button></li>`).join('')}</ul><div class="wraprow" style="margin-top:16px"><button class="btn" data-a="sortOff">Fertig</button>${S.ordnung.length ? '<button class="btn alt" data-a="sortReset">Standard wiederherstellen</button>' : ''}</div></section>`;
+// Verschiebt einen sichtbaren Punkt. Punkte, die an diesem Tag nicht zu sehen sind, behalten ihren Platz.
+function moveKey(from, to) {
+  const vis = stand(day).map(keyOf); if (to < 0 || to >= vis.length || from === to) return render();
+  const next = [...vis]; next.splice(to, 0, ...next.splice(from, 1)); let n = 0;
+  S.ordnung = orderKeys().map(k => vis.includes(k) ? next[n++] : k); save(); render();
+}
+let dragging = null;
+addEventListener('pointerdown', e => {
+  const g = e.target.closest?.('.grip'); if (!g || dragging || e.button) return; e.preventDefault();
+  const li = g.closest('li'), all = [...li.parentNode.children], from = all.indexOf(li), rects = all.map(x => ({ top: x.offsetTop, h: x.offsetHeight }));
+  const d = dragging = { id: e.pointerId, y: e.clientY, last: e.clientY, sy: scrollY, to: from }; li.classList.add('drag'); li.parentNode.classList.add('go');
+  const place = () => {
+    const dy = Math.max(rects[0].top - rects[from].top, Math.min(rects.at(-1).top + rects.at(-1).h - rects[from].top - rects[from].h, d.last - d.y + scrollY - d.sy)), mid = rects[from].top + dy + rects[from].h / 2;
+    li.style.transform = `translateY(${dy}px)`; d.to = rects.filter((q, i) => i !== from && mid > q.top + q.h / 2).length;
+    all.forEach((x, i) => { if (i !== from) x.style.transform = i > from && i <= d.to ? `translateY(${-rects[from].h}px)` : i < from && i >= d.to ? `translateY(${rects[from].h}px)` : ''; });
+  };
+  const roll = () => { if (dragging !== d) return; const v = d.last < 90 ? -7 : d.last > innerHeight - 130 ? 7 : 0; if (v) { scrollBy(0, v); place(); } requestAnimationFrame(roll); }; requestAnimationFrame(roll);
+  const move = q => { if (q.pointerId === d.id) { d.last = q.clientY; place(); } };
+  const end = q => { if (q.pointerId !== d.id) return; removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); dragging = null; q.type === 'pointerup' ? moveKey(from, d.to) : render(); };
+  addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+});
+addEventListener('keydown', e => { const g = e.target.closest?.('.grip'), by = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!g || !by) return; e.preventDefault(); const i = [...$('#sort').children].indexOf(g.closest('li')); moveKey(i, i + by); });
+
+/* ---------- Verwalten ---------- */
+// Ändert die Häufigkeit ab heute. Für frühere Tage bleibt die alte gültig.
+function setMal(x, n) {
+  const old = x.mal || 1, y = plus(today(), -1); if (n === old) return;
+  if (x.ab <= y && !x.frueher?.some(f => f.bis === y)) (x.frueher ??= []).push({ bis: y, mal: old });
+  n > 1 ? x.mal = n : delete x.mal;
+}
+const proTag = x => x.mal > 1 ? `${x.mal}-mal am Tag` : '';
+const mRow = (k, x, info) => `<li class="item"><button class="it" data-a="${k === 'z' ? 'goal' : 'edit'}" data-k="${k}" data-id="${esc(x.id)}"><span>${esc(x.titel)}</span><small>${esc(info.filter(Boolean).join(', '))}</small></button><button class="btn bad" data-a="delAsk" data-k="${k}" data-id="${esc(x.id)}" aria-label="${esc(x.titel)} löschen">Löschen</button></li>`;
+V.verwalten = () => {
+  const t = today(), on = S.routinen.filter(r => !r.bis || r.bis >= t), off = S.routinen.filter(r => r.bis && r.bis < t), open = S.todos.filter(x => !x.erledigt).sort((a, b) => a.datum < b.datum ? -1 : 1), done = S.todos.filter(x => x.erledigt).sort((a, b) => a.erledigt < b.erledigt ? 1 : -1);
+  const ziel = x => goalName(x.ziel) && 'Ziel: ' + goalName(x.ziel), ul = l => `<ul>${l.join('')}</ul>`, none = s => `<p class="soft">${s}</p>`, fold = (id, name, html) => `<details data-o="${id}" ${opn.has(id) ? 'open' : ''}><summary class="txt">${name}</summary>${html}</details>`;
+  const rt = r => mRow('r', r, [repeat(r), proTag(r), r.ab > t && `ab ${short(r.ab)}`, r.bis && r.bis < t && `beendet am ${short(r.bis)}`, ziel(r)]), td = x => mRow('t', x, [x.erledigt ? `erledigt am ${short(x.erledigt)}` : x.datum < t ? `offen seit ${short(x.datum)}` : x.datum === t ? 'heute' : `geplant für ${short(x.datum)}`, proTag(x), ziel(x)]);
+  const gz = z => mRow('z', z, [z.erreicht ? `erreicht am ${short(z.erreicht)}` : z.bis ? `bis ${short(z.bis)}` : 'ohne Termin', (n => n && `${n} ${n === 1 ? 'Etappe' : 'Etappen'}`)(S.etappen.filter(e => e.ziel === z.id).length)]);
+  return `${sub('Verwalten')}<div class="wrap"><section><p class="soft">Tippe auf einen Eintrag, um ihn zu ändern.</p><div class="wraprow"><button class="btn" data-a="newM">Neue Aufgabe</button><button class="btn alt" data-a="goal">Neues Ziel</button></div></section>
+<section><h2>Routinen (${on.length})</h2>${on.length ? ul(on.map(rt)) : none('Keine aktiven Routinen.')}${off.length ? fold('roff', `Beendete Routinen (${off.length})`, ul(off.map(rt))) : ''}</section>
+<section><h2>Offene Aufgaben (${open.length})</h2>${open.length ? ul(open.map(td)) : none('Keine offenen Aufgaben.')}${done.length ? fold('tdone', `Erledigte Aufgaben (${done.length})`, ul(done.slice(0, 50).map(td)) + (done.length > 50 ? none('Hier stehen die 50 neuesten.') : '') + '<button class="btn bad" data-a="clearDone">Alle erledigten löschen</button>') : ''}</section>
+<section><h2>Ziele (${S.ziele.length})</h2>${S.ziele.length ? ul(S.ziele.map(gz)) : none('Noch keine Ziele.')}<button class="txt" data-a="view" data-v="soll">Tagesziele für Wasser, Sport, Lesen und Nährstoffe ändern</button></section></div>`;
+};
+V.verwalten.tab = 'mehr';
+Object.assign(A, {
+  sortOn() { sorting = true; render(); $('#sort').closest('section').scrollIntoView({ block: 'start' }); },
+  sortOff() { sorting = false; render(); },
+  sortReset() { change('Standardreihenfolge wiederhergestellt', () => S.ordnung = []); },
+  newM() { taskDlg('t', { titel: '', datum: today(), ziel: '' }, true); },
+  resumeR() { const x = ctx.x; $('#dlg').close(); change('Routine läuft wieder', () => x.bis = ''); },
+  clearDone() { const n = S.todos.filter(x => x.erledigt).length; change(`${n} erledigte ${n === 1 ? 'Aufgabe' : 'Aufgaben'} gelöscht`, () => S.todos = S.todos.filter(x => !x.erledigt)); },
+  // Routinen mit Verlauf: erst fragen, ob Beenden reicht
+  delAsk(b) {
+    const c = b.dataset.k ? { k: b.dataset.k, x: find(b.dataset.k, b.dataset.id) } : ctx, n = c.k === 'r' ? Object.values(S.haken).filter(h => h.includes(c.x.id)).length : 0;
+    if (!n) { ctx = c; return A.del(); }
+    show(`<h2>„${esc(c.x.titel)}“ löschen?</h2><p>Damit verschwindet auch der Verlauf von ${n} ${n === 1 ? 'Tag' : 'Tagen'}.${c.x.bis ? '' : ' Wenn du die Routine nur beendest, bleibt er erhalten.'}</p><div class="wraprow">${c.x.bis ? '' : '<button class="btn" data-a="endR">Nur beenden</button>'}<button class="btn ${c.x.bis ? '' : 'alt'}" data-a="del">Mit Verlauf löschen</button><button class="btn alt" data-a="close">Abbrechen</button></div>`, c);
+  }
+});
 
 /* ========== Essen: Foto-Auswertung, Nährwerte ========== */
 let ask = null; // Claude im Artefakt
